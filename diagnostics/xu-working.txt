@@ -1,0 +1,56 @@
+== /dev/video0
+unit  4 sel 10 len   8 info 0x03
+    cur: 00 08 00 bb bb bb bb bb
+    def: 00 00 00 00 00 00 00 00
+unit  4 sel 11 len   8 info 0x03
+    cur: Permission denied
+    def: 00 00 00 00 00 00 00 00
+unit  7 sel  3 len   2 info 0x01
+    cur: cc 0b
+    def: 88 13
+unit  7 sel 12 len   1 info 0x03
+    cur: 01
+    def: 01
+unit  7 sel 16 len   1 info 0x03
+    cur: 00
+    def: 00
+unit  7 sel 18 len  27 info 0x03
+    cur: 00 00 00 64 00 0a 00 00 04 00 00 11 1e 0b 00 00 14 05 00 00 01 00 00 00 00 00 80
+    def: 00 00 00 64 00 0a 00 00 04 00 00 11 1e 0b 00 00 14 05 00 00 01 00 00 00 00 00 80
+unit  7 sel 19 len   1 info 0x03
+    cur: 00
+    def: 00
+unit  7 sel 20 len  10 info 0x03
+    cur: 00 00 00 00 00 00 00 00 00 00
+    def: 00 00 00 00 cf 02 ff 04 01 00
+unit  7 sel 25 len   1 info 0x03
+    cur: 04
+    def: 04
+unit  8 sel  2 len  15 info 0x13
+    cur: 01 00 00 00 00 00 00 60 61 02 00 00 00 00 00
+    def: 01 00 00 00 00 00 00 60 61 02 00 00 00 00 00
+unit  8 sel  3 len  11 info 0x13
+    cur: 01 00 00 00 00 00 00 00 00 00 00
+    def: 01 00 00 00 00 00 00 00 00 00 00
+unit  8 sel  9 len   4 info 0x03
+    cur: 01 00 00 00
+    def: 00 00 00 00
+unit  8 sel 14 len  20 info 0x03
+    cur: 00 00 00 00 64 00 00 00 32 00 00 00 64 00 00 00 0a 00 00 00
+    def: 00 00 00 00 64 00 00 00 32 00 00 00 64 00 00 00 0a 00 00 00
+== /dev/video2
+unit 10 sel 10 len   8 info 0x03
+    cur: 00 08 00 bb bb bb bb bb
+    def: 00 00 00 00 00 00 00 00
+unit 10 sel 11 len   8 info 0x03
+    cur: Permission denied
+    def: 00 00 00 00 00 00 00 00
+unit 13 sel 16 len   1 info 0x03
+    cur: 00
+    def: 00
+unit 14 sel  6 len   9 info 0x03
+    cur: 01 03 02 00 00 00 00 00 00
+    def: 01 03 02 00 00 00 00 00 00
+unit 14 sel  9 len   4 info 0x03
+    cur: 01 00 00 00
+    def: 00 00 00 00

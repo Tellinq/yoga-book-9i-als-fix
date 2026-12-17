@@ -1,0 +1,6 @@
+[Unit]
+Description=Enable Yoga Book 9i camera ambient light sensor
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/yogabook-als-enable

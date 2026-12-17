@@ -1,0 +1,2 @@
+# Enable the ambient light sensor in the Yoga Book 9i Gen 10 camera module
+ACTION=="add", SUBSYSTEM=="video4linux", ATTRS{idVendor}=="04f2", ATTRS{idProduct}=="b83c", ATTR{index}=="0", ENV{ID_USB_INTERFACE_NUM}=="00", TAG+="systemd", ENV{SYSTEMD_WANTS}+="yogabook-als-enable.service"

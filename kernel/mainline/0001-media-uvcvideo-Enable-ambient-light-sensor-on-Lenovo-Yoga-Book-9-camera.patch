@@ -1,0 +1,185 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tellinq <59412384+Tellinq@users.noreply.github.com>
+Date: Sun, 08 Nov 2026 21:04:08 -0500
+Subject: [PATCH] media: uvcvideo: Enable ambient light sensor on Lenovo Yoga
+ Book 9 camera
+
+The Chicony/Realtek camera module (04f2:b83c) in the Lenovo Yoga Book 9
+14IAH10 embeds an ambient light sensor, exposed through a separate HID
+sensor hub interface and handled by hid-sensor-als. After a cold boot the
+sensor reports a fixed placeholder of 120 lux until the host enables it.
+On Windows this is done by the Lenovo Sensor Fusion Service, so the sensor
+only works on Linux after a warm reboot from Windows.
+
+The enable command goes through a command mailbox implemented by the
+vendor extension unit {1229a78c-47b4-4094-b0ce-db07386fb938}: an 8-byte
+header (f0 89 <cmd> <len>) is written to selector 10, followed by the
+payload written to selector 11. Writing ff to selector 10 resets a
+pending transaction. Command 0x0010 with payload {0x03, 0x01} turns the
+ambient light sensor on.
+
+Add a UVC_QUIRK_RTK_ALS_ENABLE quirk that sends this sequence at probe
+time and after a reset-resume, when the module may have lost power.
+Restrict the match to the RGB video control interface, as the IR
+function exposes the same mailbox but Windows only addresses one.
+
+The mailbox protocol was identified by disassembling SetALSOnOff() in the
+vendor's RtkAiCameraApi.dll. The command sequence was verified from
+userspace through UVCIOC_CTRL_QUERY on an affected machine after a cold
+boot: the sensor left the 120 lux placeholder and started tracking
+ambient light. The kernel change itself has only been compile-tested so
+far.
+
+---
+ drivers/media/usb/uvc/uvc_driver.c | 89 ++++++++++++++++++++++++++++++++++++++
+ drivers/media/usb/uvc/uvcvideo.h   |  1 +
+ include/linux/usb/uvc.h            |  3 ++
+ 3 files changed, 93 insertions(+)
+
+diff --git a/drivers/media/usb/uvc/uvc_driver.c b/drivers/media/usb/uvc/uvc_driver.c
+index cbc14569716b..aa61f3404d18 100644
+--- a/drivers/media/usb/uvc/uvc_driver.c
++++ b/drivers/media/usb/uvc/uvc_driver.c
+@@ -2180,6 +2180,80 @@ static int uvc_register_chains(struct uvc_device *dev)
+ 	return 0;
+ }
+ 
++/* ------------------------------------------------------------------------
++ * Realtek ambient light sensor
++ */
++
++/*
++ * Some Realtek camera modules embed an ambient light sensor exposed through a
++ * separate HID sensor hub interface. The sensor reports a fixed placeholder
++ * value until the host enables it through a command mailbox implemented by a
++ * vendor extension unit: an 8-byte header is written to one selector, followed
++ * by the command payload written to another.
++ */
++#define UVC_RTK_MAILBOX_HEADER		0x0a
++#define UVC_RTK_MAILBOX_DATA		0x0b
++#define UVC_RTK_MAILBOX_LEN		8
++#define UVC_RTK_CMD_SET			0x0010
++#define UVC_RTK_SET_ALS			0x03
++
++static int uvc_rtk_als_enable(struct uvc_device *dev)
++{
++	u8 *data __free(kfree) = NULL;
++	static const u8 guid[16] = UVC_GUID_REALTEK_MAILBOX;
++	static const u8 reset[UVC_RTK_MAILBOX_LEN] = { 0xff };
++	static const u8 header[UVC_RTK_MAILBOX_LEN] = {
++		0xf0, 0x89,
++		UVC_RTK_CMD_SET & 0xff, UVC_RTK_CMD_SET >> 8,
++		UVC_RTK_MAILBOX_LEN, 0x00,
++	};
++	static const u8 payload[UVC_RTK_MAILBOX_LEN] = { UVC_RTK_SET_ALS, 1 };
++	struct uvc_entity *entity;
++	int ret;
++
++	list_for_each_entry(entity, &dev->entities, list) {
++		if (UVC_ENTITY_TYPE(entity) == UVC_VC_EXTENSION_UNIT &&
++		    !memcmp(entity->guid, guid, sizeof(entity->guid)))
++			break;
++	}
++	if (list_entry_is_head(entity, &dev->entities, list))
++		return -ENODEV;
++
++	data = kmalloc(UVC_RTK_MAILBOX_LEN, GFP_KERNEL);
++	if (!data)
++		return -ENOMEM;
++
++	/* Abort any transaction left pending by a previous host. */
++	memcpy(data, reset, UVC_RTK_MAILBOX_LEN);
++	ret = uvc_query_ctrl(dev, UVC_SET_CUR, entity->id, dev->intfnum,
++			     UVC_RTK_MAILBOX_HEADER, data, UVC_RTK_MAILBOX_LEN);
++	if (ret)
++		return ret;
++
++	memcpy(data, header, UVC_RTK_MAILBOX_LEN);
++	ret = uvc_query_ctrl(dev, UVC_SET_CUR, entity->id, dev->intfnum,
++			     UVC_RTK_MAILBOX_HEADER, data, UVC_RTK_MAILBOX_LEN);
++	if (ret)
++		return ret;
++
++	memcpy(data, payload, UVC_RTK_MAILBOX_LEN);
++	return uvc_query_ctrl(dev, UVC_SET_CUR, entity->id, dev->intfnum,
++			      UVC_RTK_MAILBOX_DATA, data, UVC_RTK_MAILBOX_LEN);
++}
++
++static void uvc_quirk_rtk_als_enable(struct uvc_device *dev)
++{
++	int ret;
++
++	if (!(dev->quirks & UVC_QUIRK_RTK_ALS_ENABLE))
++		return;
++
++	ret = uvc_rtk_als_enable(dev);
++	if (ret)
++		dev_warn(&dev->intf->dev,
++			 "Failed to enable ambient light sensor (%d)\n", ret);
++}
++
+ /* ------------------------------------------------------------------------
+  * USB probe, disconnect, suspend and resume
+  */
+@@ -2344,6 +2418,8 @@ static int uvc_probe(struct usb_interface *intf,
+ 		goto error;
+ 	}
+ 
++	uvc_quirk_rtk_als_enable(dev);
++
+ 	if (dev->quirks & UVC_QUIRK_NO_RESET_RESUME)
+ 		udev->quirks &= ~USB_QUIRK_RESET_RESUME;
+ 
+@@ -2418,6 +2494,8 @@ static int __uvc_resume(struct usb_interface *intf, int reset)
+ 			ret = uvc_ctrl_restore_values(dev);
+ 			if (ret < 0)
+ 				return ret;
++
++			uvc_quirk_rtk_als_enable(dev);
+ 		}
+ 
+ 		return uvc_status_resume(dev);
+@@ -2754,6 +2832,17 @@ static const struct usb_device_id uvc_ids[] = {
+ 	  .bInterfaceSubClass	= 1,
+ 	  .bInterfaceProtocol	= 0,
+ 	  .driver_info		= UVC_INFO_QUIRK(UVC_QUIRK_RESTRICT_FRAME_RATE) },
++	/* Chicony Integrated Camera (Lenovo Yoga Book 9 14IAH10) */
++	{ .match_flags		= USB_DEVICE_ID_MATCH_DEVICE
++				| USB_DEVICE_ID_MATCH_INT_INFO
++				| USB_DEVICE_ID_MATCH_INT_NUMBER,
++	  .idVendor		= 0x04f2,
++	  .idProduct		= 0xb83c,
++	  .bInterfaceClass	= USB_CLASS_VIDEO,
++	  .bInterfaceSubClass	= 1,
++	  .bInterfaceProtocol	= UVC_PC_PROTOCOL_15,
++	  .bInterfaceNumber	= 0,
++	  .driver_info		= UVC_INFO_QUIRK(UVC_QUIRK_RTK_ALS_ENABLE) },
+ 	/* Alcor Micro AU3820 (Future Boy PC USB Webcam) */
+ 	{ .match_flags		= USB_DEVICE_ID_MATCH_DEVICE
+ 				| USB_DEVICE_ID_MATCH_INT_INFO,
+diff --git a/drivers/media/usb/uvc/uvcvideo.h b/drivers/media/usb/uvc/uvcvideo.h
+index af8cef94ffff..fddcf3426faa 100644
+--- a/drivers/media/usb/uvc/uvcvideo.h
++++ b/drivers/media/usb/uvc/uvcvideo.h
+@@ -81,6 +81,7 @@
+ #define UVC_QUIRK_INVALID_DEVICE_SOF	0x00010000
+ #define UVC_QUIRK_MJPEG_NO_EOF		0x00020000
+ #define UVC_QUIRK_MSXU_META		0x00040000
++#define UVC_QUIRK_RTK_ALS_ENABLE	0x00080000
+ 
+ /* Format flags */
+ #define UVC_FMT_FLAG_COMPRESSED		0x00000001
+diff --git a/include/linux/usb/uvc.h b/include/linux/usb/uvc.h
+index 99b070ab860f..2b16db7a9942 100644
+--- a/include/linux/usb/uvc.h
++++ b/include/linux/usb/uvc.h
+@@ -43,6 +43,9 @@
+ #define UVC_GUID_MSXU_1_5 \
+ 	{0xdc, 0x95, 0x3f, 0x0f, 0x32, 0x26, 0x4e, 0x4c, \
+ 	 0x92, 0xc9, 0xa0, 0x47, 0x82, 0xf4, 0x3b, 0xc8}
++#define UVC_GUID_REALTEK_MAILBOX \
++	{0x8c, 0xa7, 0x29, 0x12, 0xb4, 0x47, 0x94, 0x40, \
++	 0xb0, 0xce, 0xdb, 0x07, 0x38, 0x6f, 0xb9, 0x38}
+ #define UVC_GUID_LOGITECH_MOTOR_CONTROL_V1 \
+ 	{0x82, 0x06, 0x61, 0x63, 0x70, 0x50, 0xab, 0x49, \
+ 	 0xb8, 0xcc, 0xb3, 0x85, 0x5e, 0x8d, 0x22, 0x56 }
